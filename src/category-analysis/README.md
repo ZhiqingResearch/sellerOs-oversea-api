@@ -29,7 +29,7 @@
 ## 部署与计费验证
 
 1. 本次 schema 新增 CategoryAnalysisRecord.keywords / plan / resolution 三列及 CategoryAnalysisCache 表。先核对目标环境并内省，再用 db push 同步本次增量；不执行 migrate、不接受数据丢失、不覆盖其他业务漂移。
-2. 部署后端前执行 [类目分析模型初始化 SQL](../../scripts/sql/2026-11-23-category-analysis-model.sql)，确认 `AiGatewayModel` 的 `CATEGORY_ANALYSIS` 分类已启用 `ZQ-Multimodal-Gemini-3.8-Flash`。任务生成报告前从该分类选择已启用、网关可用的同步文本模型，按 `sortOrder`、`id` 升序取第一条。生成 Prisma Client，部署后端后再部署前端。
+2. 类目分析的模型由数据库 `AiGatewayModel` 决定。每个任务生成报告前，从 `CATEGORY_ANALYSIS` 分类中按 `sortOrder`、`id` 升序选出第一条已启用且网关可用的同步文本模型。要使用 `ZQ-Multimodal-Gemini-3.8-Flash`，部署前确认该查询的首条记录就是这个模型。查不到记录或模型标识为空时，任务失败且不扣积分。生成 Prisma Client，部署后端后再部署前端。
 3. 原菜单、权限和旧固定费退款保持原样；不再次退款、不改其他业务入口。
 4. 数据费和 AI 费用各有幂等键，任务累计与真实消费同事务；重复轮询、重复确认和重复账单不重复扣费。数据库验证脚本强制回滚全部测试写入。
 

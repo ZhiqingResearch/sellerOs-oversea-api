@@ -422,8 +422,7 @@ export class CategoryAnalysisService {
           return
         }
         await this.usage.assertFixedModuleAffordable(record.userId, "category.analysis", undefined, undefined, categories.length)
-        const useCatalog = this.config.get<string>("CATEGORY_ANALYSIS_MODEL_SOURCE") === "catalog"
-        const model = useCatalog ? await this.prisma.aiGatewayModel.findFirst({
+        const model = await this.prisma.aiGatewayModel.findFirst({
           where: {
             category: "CATEGORY_ANALYSIS",
             modality: "TEXT",
@@ -433,8 +432,9 @@ export class CategoryAnalysisService {
           },
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
           select: { publicId: true },
-        }) : null
-        if (useCatalog && !model)
+        })
+        const modelId = model?.publicId.trim()
+        if (!modelId)
           throw new ServiceUnavailableException(uiText("类目分析模型尚未配置或不可用，请联系管理员", "The category analysis model is unavailable. Contact an administrator."))
         for (const category of categories) {
           const dataUsage: CategoryDataUsage = { totalCalls: 0, callDetail: {}, endpointCalls: {} }
@@ -470,7 +470,7 @@ export class CategoryAnalysisService {
               top_category: resolution?.candidates[0]?.categoryName ?? null,
               focus_rows: focusRows,
             }
-          const markdown = await this._generateReport(input, model?.publicId)
+          const markdown = await this._generateReport(input, modelId)
           reports.push({
             categoryId: category.nodeId,
             input,
@@ -494,7 +494,7 @@ export class CategoryAnalysisService {
   }
   private async _generateReport(
     input: CategoryAnalysisInput,
-    model?: string
+    model: string
   ): Promise<string> {
     // 历史报告兼容字段留在存储层，给模型的协议只使用最新版字段。
     const promptJson = JSON.stringify(input, (key: string, value: unknown) =>
@@ -513,7 +513,7 @@ export class CategoryAnalysisService {
           : CATEGORY_ANALYSIS_SYSTEM_PROMPT,
         message + instruction,
         {
-          ...(model ? { model } : { modelConfigKey: "AI_GATEWAY_CATEGORY_ANALYSIS_MODEL" }),
+          model,
           temperature: 0.2,
           operationName: "类目分析报告",
           resolveBilling: true,

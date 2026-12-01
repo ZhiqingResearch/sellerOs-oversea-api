@@ -62,7 +62,7 @@ function billing(
   return { requestId, requestIds: [requestId], costCny, model, currency: "CNY" }
 }
 
-function setup(catalog = false) {
+function setup() {
   const record = {
     id: 1,
     userId: 7,
@@ -145,7 +145,7 @@ function setup(catalog = false) {
     data as unknown as CategoryEvidenceProvider,
     gateway as unknown as AiGatewayProvider,
     usage as unknown as UsageService,
-    new ConfigService({ AI_GATEWAY_API_KEY: "test", CATEGORY_ANALYSIS_MODEL_SOURCE: catalog ? "catalog" : "env" })
+    new ConfigService({ AI_GATEWAY_API_KEY: "test" })
   )
   return { service, records, record, tx, prisma, data, gateway, usage }
 }
@@ -171,7 +171,7 @@ describe("类目分析成功后固定扣费", () => {
     expect(uiLanguage()).toBe("zh-CN")
   })
   it("按分类从模型目录选择本次任务的模型", async () => {
-    const ctx = setup(true)
+    const ctx = setup()
     ctx.prisma.aiGatewayModel.findFirst.mockResolvedValue({ publicId: "model-from-database" })
 
     await ctx.service.processQueue()
@@ -188,9 +188,9 @@ describe("类目分析成功后固定扣费", () => {
     }
   })
 
-  it("分类没有可用模型时，任务失败且不取报告数据、不调用网关、不扣费", async () => {
-    const ctx = setup(true)
-    ctx.prisma.aiGatewayModel.findFirst.mockResolvedValue(null)
+  it.each([null, { publicId: " " }])("分类没有可用模型标识时，任务失败且不取报告数据、不调用网关、不扣费：%j", async model => {
+    const ctx = setup()
+    ctx.prisma.aiGatewayModel.findFirst.mockResolvedValue(model)
 
     await ctx.service.processQueue()
 
