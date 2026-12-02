@@ -8,7 +8,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
 } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config"
 import { Interval } from "@nestjs/schedule"
@@ -20,6 +19,7 @@ import { AiGatewayProvider } from "../common/providers/ai-gateway.provider"
 import { PrismaService } from "../prisma/prisma.service"
 import { canonicalJson } from "../product-selection/canonical-json"
 import { UsageService } from "../usage/usage.service"
+import { resolveCategoryAnalysisModel } from "./category-analysis-model"
 import { CATEGORY_ANALYSIS_SYSTEM_PROMPT } from "./category-analysis.prompt"
 import { buildReads, calculateStatistics } from "./category-analysis.statistics"
 import type {
@@ -422,20 +422,7 @@ export class CategoryAnalysisService {
           return
         }
         await this.usage.assertFixedModuleAffordable(record.userId, "category.analysis", undefined, undefined, categories.length)
-        const model = await this.prisma.aiGatewayModel.findFirst({
-          where: {
-            category: "CATEGORY_ANALYSIS",
-            modality: "TEXT",
-            execMode: "SYNC",
-            enabled: true,
-            gatewayActive: true,
-          },
-          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-          select: { publicId: true },
-        })
-        const modelId = model?.publicId.trim()
-        if (!modelId)
-          throw new ServiceUnavailableException(uiText("类目分析模型尚未配置或不可用，请联系管理员", "The category analysis model is unavailable. Contact an administrator."))
+        const modelId = await resolveCategoryAnalysisModel(this.prisma)
         for (const category of categories) {
           const dataUsage: CategoryDataUsage = { totalCalls: 0, callDetail: {}, endpointCalls: {} }
           let evidence: CategoryEvidence = await this.evidence.collect(

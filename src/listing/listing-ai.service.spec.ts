@@ -7,15 +7,19 @@ import {
   type AiGatewayJsonOptions,
   type AiGatewayStreamOptions,
 } from "../common/providers/ai-gateway.provider"
+import type { PrismaService } from "../prisma/prisma.service"
 import { UsageService } from "../usage/usage.service"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingRunService } from "./listing-run.service"
-const records = { beginStep: jest.fn().mockResolvedValue(null) } as unknown as ListingRunService
+const findModel = jest.fn()
+const prisma = { aiGatewayModel: { findFirst: findModel } } as unknown as PrismaService
+const beginStep = jest.fn().mockResolvedValue(null)
+const records = { beginStep } as unknown as ListingRunService
 
 describe("ListingAiService", () => {
   it("历史优化仅预检优化5积分，自动评分不另加费用", async () => {
     const assertFixedModuleAffordable = jest.fn().mockResolvedValue({ credits: 5 })
-    const service = new ListingAiService({} as AiGatewayProvider, { assertFixedModuleAffordable } as unknown as UsageService, records)
+    const service = new ListingAiService({} as AiGatewayProvider, { assertFixedModuleAffordable } as unknown as UsageService, records, prisma)
     await expect(service.assertOptimizationAffordable(7)).resolves.toEqual({ credits: 5 })
     expect(assertFixedModuleAffordable).toHaveBeenCalledTimes(1)
     expect(assertFixedModuleAffordable).toHaveBeenCalledWith(7, "listing.generate", "optimization")
@@ -41,6 +45,7 @@ describe("ListingAiService", () => {
           beginStep: jest.fn().mockResolvedValue({ id: 3, historyId: 4, runId: "generation-run" }),
           completeStep, failStep,
         } as unknown as ListingRunService,
+        prisma,
       )
       const result = service.complete(7, {
         operation: "score", runId: "generation-run", scoreMarket: "amazon_us",
@@ -59,7 +64,7 @@ describe("ListingAiService", () => {
   })
   it("两个方案使用同一扣费标识，重新生成使用新的标识", async () => {
     const chargeFixedModule = jest.fn().mockResolvedValue({})
-    const service = new ListingAiService({} as AiGatewayProvider, { chargeFixedModule } as unknown as UsageService, records)
+    const service = new ListingAiService({} as AiGatewayProvider, { chargeFixedModule } as unknown as UsageService, records, prisma)
     for (const [requestId, batch] of [["seo", "batch"], ["scenario", "batch"], ["regenerate", "new-batch"]]) {
       await service.chargeSavedOutput(7, "generation", { model: "model", costCny: "9", currency: "CNY", requestId, requestIds: [requestId] }, undefined, undefined, undefined, undefined, "run", batch)
     }
@@ -74,7 +79,7 @@ describe("ListingAiService", () => {
     const beginStep = jest.fn()
     const service = new ListingAiService({ generateJson } as unknown as AiGatewayProvider, {
       assertFixedModuleAffordable: jest.fn().mockRejectedValue(new Error("积分余额不足")),
-    } as unknown as UsageService, { beginStep } as unknown as ListingRunService)
+    } as unknown as UsageService, { beginStep } as unknown as ListingRunService, prisma)
     await expect(service.complete(7, { operation: "optimization", userPrompt: "优化", responseFormat: "json_object" })).rejects.toThrow("积分余额不足")
     expect(generateJson).not.toHaveBeenCalled()
     expect(beginStep).not.toHaveBeenCalled()
@@ -86,14 +91,14 @@ describe("ListingAiService", () => {
       generateJson: jest.fn().mockResolvedValue({ data: { title: "只有标题" }, billing: { requestId: "bad" } }),
     } as unknown as AiGatewayProvider, {
       assertFixedModuleAffordable: jest.fn(), chargeFixedModule,
-    } as unknown as UsageService, records)
+    } as unknown as UsageService, records, prisma)
     await expect(service.complete(7, { operation: "optimization", userPrompt: "优化", responseFormat: "json_object" })).rejects.toThrow("本次未扣积分")
     expect(chargeFixedModule).not.toHaveBeenCalled()
   })
 
   it("优化附属长标题不按25积分再次预检", async () => {
     const assertFixedModuleAffordable = jest.fn()
-    const service = new ListingAiService({} as AiGatewayProvider, { assertFixedModuleAffordable } as unknown as UsageService, records)
+    const service = new ListingAiService({} as AiGatewayProvider, { assertFixedModuleAffordable } as unknown as UsageService, records, prisma)
     await service.assertAffordable(7, "optimization")
     await service.assertAffordable(7, "long_title")
     expect(assertFixedModuleAffordable).toHaveBeenCalledTimes(1)
@@ -106,7 +111,7 @@ describe("ListingAiService", () => {
       generateJson: jest.fn().mockResolvedValue({ data: { title: "耳机", description: "描述" }, billing: { requestId: "bad" } }),
     } as unknown as AiGatewayProvider, {
       assertFixedModuleAffordable: jest.fn(), chargeFixedModule,
-    } as unknown as UsageService, records)
+    } as unknown as UsageService, records, prisma)
     await expect(service.complete(7, { operation: "optimization", listingMarket: "amazon_us", userPrompt: "优化", responseFormat: "json_object" })).rejects.toThrow("本次未扣积分")
     expect(chargeFixedModule).not.toHaveBeenCalled()
   })
@@ -116,7 +121,7 @@ describe("ListingAiService", () => {
       const chargeFixedModule = jest.fn().mockResolvedValue({})
       const service = new ListingAiService({} as AiGatewayProvider, {
         chargeFixedModule, assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined), gatewayPriceMultiplier: jest.fn().mockResolvedValue(new Decimal(1)),
-      } as unknown as UsageService, records)
+      } as unknown as UsageService, records, prisma)
       await service.chargeSavedOutput(7, "score", {
         costCny: "1", currency: "CNY", model: "ZQ-Think-Flash", requestId: "score-request", requestIds: ["score-request"],
       }, undefined, undefined, historyId, undefined, historyId ? "run" : undefined)
@@ -168,7 +173,8 @@ describe("ListingAiService", () => {
         chargeFixedModule, assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined),
         gatewayPriceMultiplier: jest.fn().mockResolvedValue(new Decimal("4")),
       } as unknown as UsageService,
-      records
+      records,
+      prisma
     )
 
     const result = await service.complete(7, {
@@ -206,7 +212,9 @@ describe("ListingAiService", () => {
     })
   })
 
-  it("结构化属性分析校验成功但不单独扣费", async () => {
+  it.each([undefined, "ZQ-Think-Flash"] as const)("属性分析查库选模 %s", async model => {
+    const selectedModel = "ZQ-Multimodal-Gemini-3.8-Flash"
+    findModel.mockResolvedValue({ publicId: selectedModel })
     const streamChat = jest.fn()
     let capturedOptions: AiGatewayJsonOptions<Record<string, unknown>> | undefined
     const generateJson = jest.fn(
@@ -228,7 +236,7 @@ describe("ListingAiService", () => {
               },
             ],
           },
-          model: "ZQ-Think-Flash",
+          model: selectedModel,
           requestId: "req-attribute-1",
           tokenUsage: {
             promptTokens: 12,
@@ -238,7 +246,7 @@ describe("ListingAiService", () => {
           billing: {
             costCny: "0.1",
             currency: "CNY" as const,
-            model: "ZQ-Think-Flash",
+            model: selectedModel,
             requestId: "req-attribute-1",
             requestIds: ["req-attribute-1"],
           },
@@ -252,12 +260,13 @@ describe("ListingAiService", () => {
         chargeFixedModule, assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined),
         gatewayPriceMultiplier: jest.fn().mockResolvedValue(new Decimal("4")),
       } as unknown as UsageService,
-      records
+      records,
+      prisma
     )
 
     const result = await service.complete(7, {
       operation: "attribute_analysis",
-      model: "ZQ-Think-Flash",
+      model,
       userPrompt: "生成属性问题",
       temperature: 0.2,
       responseFormat: "json_object",
@@ -267,12 +276,12 @@ describe("ListingAiService", () => {
       questions: [{ id: "material" }],
     })
     expect(streamChat).not.toHaveBeenCalled()
+    expect(beginStep).toHaveBeenLastCalledWith(7, expect.objectContaining({ model: selectedModel }))
     expect(generateJson).toHaveBeenCalledWith(
       expect.stringContaining("Use Simplified Chinese"),
       "生成属性问题",
       expect.objectContaining({
-        model: "ZQ-Think-Flash",
-        modelConfigKey: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
+        model: selectedModel,
         temperature: 0.2,
         resolveBilling: true,
       })
@@ -280,5 +289,29 @@ describe("ListingAiService", () => {
     expect(capturedOptions?.isDataValid?.({ questions: [] })).toBe(false)
     expect(capturedOptions?.isDataValid?.(JSON.parse(result.text))).toBe(true)
     expect(chargeFixedModule).not.toHaveBeenCalled()
+  })
+
+  it("属性分析流式调用跟随当前数据库配置，配置移除后不再调用旧模型", async () => {
+    findModel.mockResolvedValueOnce({ publicId: "new-category-model" }).mockResolvedValueOnce(null)
+    const streamChat = jest.fn(function* () {
+      yield { type: "text", content: "questions" }
+    })
+    const service = new ListingAiService(
+      { streamChat } as unknown as AiGatewayProvider,
+      { assertFixedModuleAffordable: jest.fn() } as unknown as UsageService,
+      records,
+      prisma
+    )
+    const dto = { operation: "attribute_analysis", userPrompt: "生成属性问题" } as const
+    await expect(service.complete(7, dto)).resolves.toEqual({ text: "questions" })
+    expect(streamChat).toHaveBeenCalledWith(
+      expect.any(String),
+      dto.userPrompt,
+      expect.objectContaining({ model: "new-category-model" })
+    )
+    await expect(service.complete(7, { ...dto, model: "ZQ-Think-Flash" })).rejects.toThrow(
+      "类目分析模型尚未配置或不可用"
+    )
+    expect(streamChat).toHaveBeenCalledTimes(1)
   })
 })

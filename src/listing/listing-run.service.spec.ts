@@ -10,6 +10,7 @@ import { UsageService } from "../usage/usage.service"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingRunService } from "./listing-run.service"
 
+const prisma = {} as PrismaService
 describe("Listing 持久化与扣费", () => {
   it("英文请求保存英文步骤和文档标题，保留商品名", async () => {
     const upsert = jest.fn().mockResolvedValue({ id: 11, historyId: 1, history: { userId: 3 } })
@@ -47,7 +48,7 @@ describe("Listing 持久化与扣费", () => {
         }),
       } as unknown as AiGatewayProvider, {
         assertFixedModuleAffordable: jest.fn(), chargeFixedModule,
-      } as unknown as UsageService, runs)
+      } as unknown as UsageService, runs, prisma)
       if (operation === "attribute_analysis") {
         await expect(runs.beginStep(3, { operation, userPrompt: "耳机", shouldSaveHistory: false })).resolves.toBeNull()
       } else {
@@ -267,7 +268,8 @@ describe("Listing 持久化与扣费", () => {
           chargeFixedModule,
           assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined), gatewayPriceMultiplier: jest.fn().mockResolvedValue(new Decimal("4")),
         } as unknown as UsageService,
-        runs
+        runs,
+        prisma
       )
       await expect(
         service.complete(3, {
@@ -416,7 +418,8 @@ describe("Listing 持久化与扣费", () => {
         chargeFixedModule,
         assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined), gatewayPriceMultiplier: jest.fn().mockResolvedValue(new Decimal("4")),
       } as unknown as UsageService,
-      runs as unknown as ListingRunService
+      runs as unknown as ListingRunService,
+      prisma
     )
     await expect(
       service.complete(3, { operation: "generation", userPrompt: "耳机" })
@@ -437,7 +440,8 @@ describe("Listing 持久化与扣费", () => {
     const service = new ListingAiService(
       { streamChat } as unknown as AiGatewayProvider,
       { assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined) } as unknown as UsageService,
-      runs as unknown as ListingRunService
+      runs as unknown as ListingRunService,
+      prisma
     )
     await expect(
       service.complete(3, { operation: "generation", userPrompt: "耳机" })
@@ -466,7 +470,8 @@ describe("Listing 持久化与扣费", () => {
         chargeFixedModule,
         assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined), gatewayPriceMultiplier: jest.fn().mockResolvedValue(new Decimal("4")),
       } as unknown as UsageService,
-      runs as unknown as ListingRunService
+      runs as unknown as ListingRunService,
+      prisma
     )
     await expect(
       service.complete(3, { operation: "generation", userPrompt: "耳机" })

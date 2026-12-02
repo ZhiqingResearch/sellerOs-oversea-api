@@ -1,10 +1,12 @@
 jest.mock("../generation-record/generation-record-success", () => ({ recordGenerationSuccess: jest.fn().mockResolvedValue(undefined) }))
 import { ListingAiService } from "./listing-ai.service"
 import { AiGatewayProvider } from "../common/providers/ai-gateway.provider"
+import type { PrismaService } from "../prisma/prisma.service"
 import { UsageService } from "../usage/usage.service"
 import { ListingRunService } from "./listing-run.service"
 import { validateListingScoreOutput } from "./listing-score-validation"
 
+const prisma = {} as PrismaService
 const buildScore = (score = 2, deductions: unknown[] = []) => ({
   total: score, dimensions: [{ score, criteria: [{ name: "Bullet", score, maxScore: 2, deductions }] }],
 })
@@ -42,7 +44,8 @@ describe("Listing 评分一致性及扣费前校验", () => {
     const failStep = jest.fn()
     const service = new ListingAiService({ streamChat } as unknown as AiGatewayProvider,
       { chargeFixedModule, assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined) } as unknown as UsageService,
-      { beginStep: jest.fn().mockResolvedValue({ id: 1 }), completeStep, failStep } as unknown as ListingRunService)
+      { beginStep: jest.fn().mockResolvedValue({ id: 1 }), completeStep, failStep } as unknown as ListingRunService,
+      prisma)
     const events: unknown[] = []
     for await (const event of service.stream(1, { operation: "score", userPrompt: "score" })) events.push(event)
     expect(events).toEqual([expect.objectContaining({ type: "text", content: expect.any(String) })])
@@ -56,7 +59,8 @@ describe("Listing 评分一致性及扣费前校验", () => {
     const chargeFixedModule = jest.fn()
     const service = new ListingAiService({ generateJson: jest.fn().mockResolvedValue({ data: buildScore(-1), billing: {} }) } as unknown as AiGatewayProvider,
       { chargeFixedModule, assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined) } as unknown as UsageService,
-      { beginStep: jest.fn().mockResolvedValue(null) } as unknown as ListingRunService)
+      { beginStep: jest.fn().mockResolvedValue(null) } as unknown as ListingRunService,
+      prisma)
     const delivered = JSON.parse((await service.complete(1, { operation: "score", userPrompt: "score", responseFormat: "json_object" })).text)
     expect(delivered.total).toBeNull()
     expect(chargeFixedModule).not.toHaveBeenCalled()

@@ -1,6 +1,7 @@
 import { beforeQuotaCharge, streamBeforeQuotaCharge } from "../common/errors/upstream-quota"
 import { BadGatewayException, BadRequestException, Injectable } from "@nestjs/common"
 import { Prisma } from "@prisma/client"
+import { resolveCategoryAnalysisModel } from "../category-analysis/category-analysis-model"
 import { withListingOutputLanguage } from "./listing.prompts"
 import {
   AiGatewayProvider,
@@ -8,6 +9,7 @@ import {
   type AiGatewayStreamEvent,
   type AiGatewayTokenUsage,
 } from "../common/providers/ai-gateway.provider"
+import { PrismaService } from "../prisma/prisma.service"
 import { listingGenerationChargeId } from "../usage/fixed-module-credits"
 import { UsageService } from "../usage/usage.service"
 import { ListingAiInvocationDto, type ListingAiOperation } from "./dto/listing-ai.dto"
@@ -18,14 +20,14 @@ import { parseListingScoreSource } from "./listing-score-evidence"
 import { buildListingImageSystemPrompt, prepareListingScoreImages } from "./listing-score-images"
 import { buildListingScoreSystemPrompt } from "./listing-score-prompt"
 
-const MODEL_CONFIG_KEYS: Record<ListingAiOperation, string> = {
+const MODEL_CONFIG_KEYS: Record<ListingAiOperation, string | undefined> = {
   generation: "AI_GATEWAY_LISTING_MODEL",
   optimization: "AI_GATEWAY_LISTING_MODEL",
   long_title: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
   qa_rewrite: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
   score: "AI_GATEWAY_LISTING_SCORE_MODEL",
   category_match: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
-  attribute_analysis: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
+  attribute_analysis: undefined,
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -69,14 +71,24 @@ export class ListingAiService {
   constructor(
     private readonly aiGatewayProvider: AiGatewayProvider,
     private readonly usageService: UsageService,
-    private readonly listingRunService: ListingRunService
+    private readonly listingRunService: ListingRunService,
+    private readonly prisma: PrismaService
   ) {}
+
+  private async _beginStep(userId: number, dto: ListingAiInvocationDto) {
+    await this.assertAffordable(userId, dto.operation)
+    const model =
+      dto.operation === "attribute_analysis"
+        ? await resolveCategoryAnalysisModel(this.prisma)
+        : dto.model
+    const step = await this.listingRunService.beginStep(userId, { ...dto, model })
+    return { model, step }
+  }
 
   async complete(userId: number, dto: ListingAiInvocationDto) {
     dto = { ...dto, systemPrompt: withListingOutputLanguage(dto.systemPrompt ?? "") }
     if (dto.responseFormat === "json_object") {
-      await this.assertAffordable(userId, dto.operation)
-      const step = await this.listingRunService.beginStep(userId, dto)
+      const { model, step } = await this._beginStep(userId, dto)
       try {
         const userContent = await this._prepareImages(dto)
         const isDataValid =
@@ -85,7 +97,7 @@ export class ListingAiService {
           buildListingImageSystemPrompt(dto.operation === "score" ? buildListingScoreSystemPrompt(dto.systemPrompt, dto.userPrompt) : dto.systemPrompt ?? "", dto.images),
           dto.userPrompt,
           {
-            model: dto.model,
+            model,
             userContent,
             modelConfigKey: MODEL_CONFIG_KEYS[dto.operation],
             operationName: `Listing ${dto.operation}`,
@@ -145,8 +157,7 @@ export class ListingAiService {
 
   async *stream(userId: number, dto: ListingAiInvocationDto): AsyncGenerator<AiGatewayStreamEvent> {
     dto = { ...dto, systemPrompt: withListingOutputLanguage(dto.systemPrompt ?? "") }
-    await this.assertAffordable(userId, dto.operation)
-    const step = await this.listingRunService.beginStep(userId, dto)
+    const { model, step } = await this._beginStep(userId, dto)
     try {
       let outputText = ""
       let billing: AiGatewayBillingUsage | undefined
@@ -156,7 +167,7 @@ export class ListingAiService {
         buildListingImageSystemPrompt(dto.operation === "score" ? buildListingScoreSystemPrompt(dto.systemPrompt, dto.userPrompt) : dto.systemPrompt ?? "", dto.images),
         dto.userPrompt,
         {
-          model: dto.model,
+          model,
           userContent,
           modelConfigKey: MODEL_CONFIG_KEYS[dto.operation],
           operationName: `Listing ${dto.operation}`,

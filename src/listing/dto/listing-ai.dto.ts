@@ -81,7 +81,7 @@ export class ListingAiInvocationDto {
   operation!: ListingAiOperation
 
   @ApiPropertyOptional({
-    description: "前端选择的 AI 中转站逻辑模型 ID",
+    description: "AI 中转站逻辑模型 ID。属性分析可省略，使用数据库中的类目分析模型。",
     enum: LISTING_AI_MODELS,
     default: "ZQ-Think-Flash",
   })
