@@ -13,7 +13,6 @@ import { recordGenerationSuccess } from "../generation-record/generation-record-
 import { HistoryService } from "../history/history.service"
 import { PrismaService } from "../prisma/prisma.service"
 import { ListingAiPermissionGuard } from "./guards/listing-ai-permission.guard"
-import { ListingModelSelectionGuard } from "./guards/listing-model-selection.guard"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingDocumentService } from "./listing-document.service"
 import { ListingGenerationService } from "./listing-generation.service"
@@ -116,6 +115,7 @@ function fixture(outputs = [JSON.stringify(report)]) {
     },
   }
   const prisma = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     ...tx,
     $transaction: jest.fn(async callback => {
       const before = structuredClone(row)
@@ -172,9 +172,11 @@ describe("独立评分持久化、恢复与结算", () => {
         modelPublicId: "ZQ-Think-Flash",
         credits: charged,
       })
-      expect(f.row().model).toBe("ZQ-Think-Pro")
+      expect(f.row().model).toBe("catalog-model")
       expect(f.row().usageLogId).toBe(9)
-      await f.service.complete(3, dto)
+      f.prisma.aiGatewayModel.findFirst.mockResolvedValue(null)
+      await f.service.complete(3, { ...dto, model: undefined })
+      expect(f.prisma.aiGatewayModel.findFirst).toHaveBeenCalledTimes(1)
       expect(f.chargeSavedOutput).toHaveBeenCalledTimes(1)
       expect(capture).toHaveBeenCalledTimes(1)
     }
@@ -315,8 +317,7 @@ describe("独立评分持久化、恢复与结算", () => {
       expect.any(String),
       expect.any(String),
       expect.objectContaining({
-        model: dto.model,
-        modelConfigKey: "AI_GATEWAY_LISTING_SCORE_MODEL",
+        model: "catalog-model",
       })
     )
     expect(f.row().outputText).toBe(brokenReport)
@@ -459,7 +460,7 @@ describe("独立评分本地 HTTP / SSE 故障注入", () => {
         ].map(provide => ({ provide, useValue: {} })),
       ],
     })
-    for (const guard of [JwtAuthGuard, PermissionsGuard, ListingAiPermissionGuard, ListingModelSelectionGuard])
+    for (const guard of [JwtAuthGuard, PermissionsGuard, ListingAiPermissionGuard])
       builder.overrideGuard(guard).useValue({ canActivate: () => true })
     const moduleRef = await builder.compile()
     app = moduleRef.createNestApplication({ logger: false })

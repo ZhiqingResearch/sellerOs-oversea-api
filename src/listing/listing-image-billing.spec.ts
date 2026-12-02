@@ -7,7 +7,8 @@ import { UsageService } from "../usage/usage.service"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingRunService } from "./listing-run.service"
 import * as imageTools from "./listing-score-images"
-const prisma = {} as PrismaService
+const findModel = jest.fn().mockResolvedValue({ publicId: "catalog-model" })
+const prisma = { aiGatewayModel: { findFirst: findModel } } as unknown as PrismaService
 const records = { beginStep: jest.fn().mockResolvedValue(null) } as unknown as ListingRunService
 
 describe("图片评分模型与扣费", () => {
@@ -66,7 +67,7 @@ describe("图片评分模型与扣费", () => {
       expect(streamChat).toHaveBeenCalledWith(
         expect.stringContaining("Assess main image compliance"),
         "文字",
-        expect.objectContaining({ model, userContent, resolveBilling: true })
+        expect.objectContaining({ model: "catalog-model", userContent, resolveBilling: true })
       )
       expect(chargeFixedModule).toHaveBeenCalledTimes(1)
       expect(chargeFixedModule).toHaveBeenCalledWith(
@@ -128,12 +129,13 @@ describe("图片评分模型与扣费", () => {
     expect(streamChat).toHaveBeenCalledWith(
       expect.any(String),
       "文字",
-      expect.objectContaining({ model: "ZQ-Think-Pro" })
+      expect.objectContaining({ model: "catalog-model" })
     )
     expect(chargeFixedModule).not.toHaveBeenCalled()
   })
 
   it("不把图片送给 Lite 或其他业务", async () => {
+    findModel.mockResolvedValueOnce({ publicId: "ZQ-Think-Lite" })
     const prepare = jest.spyOn(imageTools, "prepareListingScoreImages")
     const service = new ListingAiService({} as AiGatewayProvider, { assertFixedModuleAffordable: jest.fn().mockResolvedValue(undefined) } as unknown as UsageService, records, prisma)
     const images = [{ url: "https://m.media-amazon.com/images/I/a.jpg", role: "main" as const }]

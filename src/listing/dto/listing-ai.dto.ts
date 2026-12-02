@@ -15,7 +15,6 @@ import {
   Min,
   ValidateNested,
 } from "class-validator"
-import { LISTING_AI_MODELS, type ListingAiModel } from "../listing-ai.models"
 
 export const LISTING_AI_OPERATIONS = [
   "generation",
@@ -81,13 +80,12 @@ export class ListingAiInvocationDto {
   operation!: ListingAiOperation
 
   @ApiPropertyOptional({
-    description: "AI 中转站逻辑模型 ID。属性分析可省略，使用数据库中的类目分析模型。",
-    enum: LISTING_AI_MODELS,
-    default: "ZQ-Think-Flash",
+    description: "兼容旧客户端，可省略。Listing 调用使用数据库中的类目分析模型。",
+    deprecated: true,
   })
   @IsOptional()
-  @IsIn(LISTING_AI_MODELS)
-  model?: ListingAiModel
+  @IsString()
+  model?: string
 
   @ApiPropertyOptional({
     description: "仅评分使用的真实图片，最多40张",

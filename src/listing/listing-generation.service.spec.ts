@@ -33,7 +33,9 @@ function fixture() {
     listingRun: { id: 2, runId: "run", historyId: 4 },
   }
   const prisma = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     listingGenerationTask: {
+      create: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(task),
       findUnique: jest.fn(),
@@ -49,8 +51,9 @@ function fixture() {
       findUniqueOrThrow: jest.fn().mockResolvedValue({ history: { userId: 5 }, historyId: 4, runId: "run" }),
     },
   }
-  const ai = { chargeSavedOutput: jest.fn().mockResolvedValue(88) }
+  const ai = { assertAffordable: jest.fn(), chargeSavedOutput: jest.fn().mockResolvedValue(88) }
   const runs = {
+    create: jest.fn(),
     update: jest.fn(
       async (
         _user: number,
@@ -71,6 +74,27 @@ function fixture() {
 }
 
 describe("Listing 后台任务与主生成结算", () => {
+  it("新任务冻结目录模型，正文和长标题忽略客户端选择，历史队列执行前也从目录补选", async () => {
+    const f = fixture()
+    f.prisma.listingGenerationTask.findFirst.mockResolvedValueOnce(null)
+    const main = { operation: "generation", userPrompt: "Earbuds", model: "ZQ-Think-Flash" } as const
+    await f.service.submit(5, {
+      runId: "run", attemptId: "attempt", planIndex: 0, main,
+      longTitle: { ...main, operation: "long_title", model: "ZQ-Think-Pro" },
+      context: { params: { market: "amazon_us", keyword: "Earbuds" } },
+    })
+    const { input } = f.prisma.listingGenerationTask.create.mock.calls[0][0].data
+    expect(input).toMatchObject({
+      resolvedModel: "catalog-model", main: { model: "catalog-model" }, longTitle: { model: "catalog-model" },
+      context: { params: { model: "catalog-model" } },
+    })
+    f.prisma.aiGatewayModel.findFirst.mockResolvedValue({ publicId: "next-catalog-model" })
+    f.gateway.streamChat.mockImplementation(function* () { yield { type: "text", content: body } })
+    await f.service.consume(3, main, input.resolvedModel)
+    await f.service.consume(4, main)
+    expect(f.gateway.streamChat.mock.calls.map(call => call[2].model)).toEqual(["catalog-model", "next-catalog-model"])
+  })
+
   it("描述失分但无扣分依据时自动生成正常完成，保留正文且不返回scoreError", async () => {
     const f = fixture()
     const incident = JSON.parse(readFileSync(join(__dirname, "fixtures/listing-score-negative-description-20261014.json"), "utf8"))
@@ -124,11 +148,11 @@ describe("Listing 后台任务与主生成结算", () => {
     const f = fixture()
     const autoScore = { operation: "score", systemPrompt: "平台评分规则", userPrompt: "商品原文", temperature: 0.8 }
     const consume = jest.spyOn(f.service, "consume").mockResolvedValue(f.task.billing)
-    await f.service.executeScore({ ...f.task, input: { ...f.task.input, autoScore, autoScoreStepId: 9 } } as unknown as ListingGenerationTask)
+    await f.service.executeScore({ ...f.task, input: { ...f.task.input, resolvedModel: "snapshot-model", autoScore, autoScoreStepId: 9 } } as unknown as ListingGenerationTask)
     expect(consume).toHaveBeenCalledWith(9, {
       ...autoScore, temperature: 0,
       systemPrompt: buildListingScoreSystemPrompt(autoScore.systemPrompt, autoScore.userPrompt),
-    })
+    }, "snapshot-model")
     expect(consume.mock.calls[0][1].systemPrompt).toContain("Scores must be between zero and maxScore")
   })
 
@@ -202,7 +226,7 @@ describe("Listing 后台任务与主生成结算", () => {
     expect(result.status).toBe("SCORE_QUEUED")
     expect(f.runs.update.mock.calls[0][2]).toMatchObject({ status: "RUNNING", stage: "auto_score" })
     expect(f.prisma.listingGenerationTask.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: { input: expect.objectContaining({ autoScoreStepId: 9, autoScore, result: JSON.parse(body) }) },
+      data: { input: expect.objectContaining({ autoScoreStepId: 9, resolvedModel: "catalog-model", autoScore: { ...autoScore, model: "catalog-model" }, result: JSON.parse(body) }) },
     }))
     expect(f.gateway.streamChat).not.toHaveBeenCalled()
   })

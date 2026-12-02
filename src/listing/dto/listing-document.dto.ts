@@ -2,7 +2,6 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger"
 import { Type } from "class-transformer"
 import {
   IsBoolean,
-  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -11,7 +10,6 @@ import {
   MaxLength,
   Min,
 } from "class-validator"
-import { LISTING_AI_MODELS, type ListingAiModel } from "../listing-ai.models"
 import { MAX_LISTING_DOCUMENT_BYTES } from "../listing-document.constants"
 
 export class CreateListingDocumentUploadDto {
@@ -72,11 +70,8 @@ export class AnalyzeListingDocumentDto {
   @MaxLength(2_000)
   documentPrompt?: string
 
-  @ApiProperty({
-    description: "文档分析使用的 AI 中转站逻辑模型 ID",
-    enum: LISTING_AI_MODELS,
-    default: "ZQ-Think-Flash",
-  })
-  @IsIn(LISTING_AI_MODELS)
-  model!: ListingAiModel
+  @ApiPropertyOptional({ description: "兼容旧客户端，文档分析由服务端查库选模", deprecated: true })
+  @IsOptional()
+  @IsString()
+  model?: string
 }

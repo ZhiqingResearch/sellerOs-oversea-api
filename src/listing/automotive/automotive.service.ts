@@ -15,8 +15,7 @@ import { uiText } from "../../common/i18n/request-language"
 import { AiGatewayProvider } from "../../common/providers/ai-gateway.provider"
 import { PrismaService } from "../../prisma/prisma.service"
 import { FIXED_MODULE_CREDITS } from "../../usage/fixed-module-credits"
-import { ListingModelSelectionGuard } from "../guards/listing-model-selection.guard"
-import { DEFAULT_LISTING_AI_MODEL, type ListingAiModel } from "../listing-ai.models"
+import { resolveCategoryAnalysisModel } from "../../category-analysis/category-analysis-model"
 import { ListingDocumentService } from "../listing-document.service"
 import { ListingGenerationService } from "../listing-generation.service"
 import { ListingRunService } from "../listing-run.service"
@@ -57,8 +56,7 @@ export class AutomotiveService {
     private readonly runs: ListingRunService,
     private readonly documents: ListingDocumentService,
     private readonly gateway: AiGatewayProvider,
-    private readonly generations: ListingGenerationService,
-    private readonly models: ListingModelSelectionGuard
+    private readonly generations: ListingGenerationService
   ) {}
 
   private async record(userId: number, runId: string) {
@@ -80,7 +78,8 @@ export class AutomotiveService {
     runId: string,
     key: "categoryMatch" | "preparation",
     inputHash: string,
-    value?: JsonRecord
+    value?: JsonRecord,
+    legacyInput?: JsonRecord
   ) {
     return this.prisma.$transaction(
       async tx => {
@@ -92,7 +91,9 @@ export class AutomotiveService {
         const current = await tx.history.findUniqueOrThrow({ where: { id: rows[0].id } })
         const data = object(current.data),
           prior = object(data[key])
-        if (prior.inputHash && prior.inputHash !== inputHash)
+        // 历史快照的指纹含模型，允许原输入在目录切换后重放。
+        if (prior.inputHash && prior.inputHash !== inputHash &&
+          (!legacyInput || prior.inputHash !== stableHash({ ...legacyInput, model: prior.model || legacyInput.model })))
           throw new ConflictException({
             code: "AUTOMOTIVE_INPUT_CONFLICT",
             message: uiText(
@@ -203,15 +204,12 @@ export class AutomotiveService {
           "Enter a full description, product title or document URL."
         ),
       })
-    const runId = dto.runId || randomUUID(),
-      model = dto.model || DEFAULT_LISTING_AI_MODEL
-    await this.models.assertAllowed(userId, [model])
+    const runId = dto.runId || randomUUID()
     const input = {
       keyword: string(dto.keyword),
       productTitle: string(dto.productTitle),
       documentUrl: string(dto.documentUrl),
       market: dto.market,
-      model,
     }
     const hash = stableHash(input)
     await this.runs.create(userId, {
@@ -222,7 +220,9 @@ export class AutomotiveService {
         uiText("文档类目识别", "Document category identification")
       ).slice(0, 450),
     })
-    const claim = await this.stage(userId, runId, "categoryMatch", hash)
+    const claim = await this.stage(userId, runId, "categoryMatch", hash, undefined, {
+      ...input, model: dto.model ?? "ZQ-Think-Flash",
+    })
     if (!claim.claimed) return this.matchView(runId, claim.snapshot)
     const sources: AutomotiveSource[] = []
     if (input.keyword)
@@ -241,9 +241,11 @@ export class AutomotiveService {
         name: uiText("商品标题", "Product title"),
         content: input.productTitle,
       })
+    let model: string | undefined
     let cleanupKey: string | undefined
     const warnings: string[] = []
     try {
+      model = await resolveCategoryAnalysisModel(this.prisma)
       if (input.documentUrl) {
         try {
           const doc = await this.documents.readAutomotive(userId, { url: input.documentUrl }, model)
@@ -377,21 +379,18 @@ export class AutomotiveService {
     if (
       match.status === "READY" &&
       ((dto.market && dto.market !== match.market) ||
-        (dto.model && dto.model !== match.model) ||
         dto.text !== undefined ||
         dto.document)
     )
       throw new ConflictException(
         uiText(
-          "请勿覆盖已分类的文字、文档、站点或模型，修改资料请重新分类",
+          "请勿覆盖已分类的文字、文档或站点，修改资料请重新分类",
           "The classified inputs have changed. Classify the new information again."
         )
       )
-    const market = string(match.market) || dto.market,
-      model = string(match.model) || dto.model || DEFAULT_LISTING_AI_MODEL
+    const market = string(match.market) || dto.market
     if (!market)
       throw new BadRequestException(uiText("缺少目标站点", "Target marketplace is missing"))
-    await this.models.assertAllowed(userId, [model])
     if (dto.discardProductSource && dto.productDetail)
       throw new BadRequestException(
         uiText(
@@ -446,19 +445,23 @@ export class AutomotiveService {
           requiresConfirmation: false,
         }
       : match.classification
-    const hash = stableHash({
+    const preparationInput = {
       matchHash: match.inputHash || "",
       market,
-      model,
       sources,
       category: dto.category,
       document: dto.document || null,
       discardProductSource: !!dto.discardProductSource,
+    }
+    const hash = stableHash(preparationInput)
+    const claimed = await this.stage(userId, dto.runId, "preparation", hash, undefined, {
+      ...preparationInput, model: match.model || dto.model || "ZQ-Think-Flash",
     })
-    const claimed = await this.stage(userId, dto.runId, "preparation", hash)
     if (!claimed.claimed) return this.preparationView(dto.runId, claimed.snapshot)
+    let model: string | undefined
     let cleanupKey: string | undefined
     try {
+      model = await resolveCategoryAnalysisModel(this.prisma)
       if (!match.inputHash && dto.document) {
         const doc = await this.documents.readAutomotive(userId, dto.document, model)
         sources.push(doc.source)
@@ -591,7 +594,6 @@ export class AutomotiveService {
         pollUrl: `/api/listing/automotive/runs/${dto.runId}?attemptId=${dto.attemptId}`,
       }
     }
-    await this.models.assertAllowed(userId, [prep.model])
     const market = prep.market as AutomotiveMarket
     const submitted = await this.generations.submit(
       userId,
@@ -602,7 +604,6 @@ export class AutomotiveService {
         generationBillingId: dto.attemptId,
         main: {
           operation: "generation",
-          model: prep.model as ListingAiModel,
           systemPrompt: automotiveGenerationPrompt(market, data),
           userPrompt: "Generate the complete automotive listing JSON from the confirmed facts. Avoid the following sensitive terms where possible; preserve real brands and OE numbers: " + JSON.stringify(sensitiveWords),
           temperature: 0.2,
@@ -613,7 +614,7 @@ export class AutomotiveService {
           rulesVersion: "automotive-v1",
           automotiveData: data,
           sensitiveWords,
-          params: { mode: "automotive", market, model: prep.model, keyword: data.product },
+          params: { mode: "automotive", market, keyword: data.product },
         },
       },
       undefined,

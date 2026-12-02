@@ -107,10 +107,14 @@ function createFixture(initialText = rawText) {
   })
   const chargeSavedOutput = jest.fn().mockResolvedValue(null)
   const tx = { businessAiRun: table, usageLog: { findUnique: jest.fn().mockResolvedValue({ id: 9 }) } }
-  const prisma = { ...tx, $transaction: jest.fn(async callback => {
-    const before = structuredClone(row)
-    try { return await callback(tx) } catch (error) { row = before; throw error }
-  }) }
+  const prisma = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
+    ...tx,
+    $transaction: jest.fn(async callback => {
+      const before = structuredClone(row)
+      try { return await callback(tx) } catch (error) { row = before; throw error }
+    }),
+  }
   const service = new ListingScoreService(prisma as unknown as PrismaService,
     { streamChat } as unknown as AiGatewayProvider, { chargeSavedOutput, assertAffordable: jest.fn().mockResolvedValue(undefined) } as unknown as ListingAiService)
   const dto = {

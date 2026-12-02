@@ -22,7 +22,6 @@ import { RequirePermissions } from "../../auth/decorators/require-permissions.de
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard"
 import { PermissionsGuard } from "../../auth/guards/permissions.guard"
 import { uiText } from "../../common/i18n/request-language"
-import { ListingModelSelectionGuard } from "../guards/listing-model-selection.guard"
 import { GenerateAutomotiveDto, MatchCategoryDto, PrepareAutomotiveDto } from "./automotive.dto"
 import { AutomotiveService } from "./automotive.service"
 
@@ -44,7 +43,7 @@ export class CategoryInputGuard implements CanActivate {
 @ApiTags("Listing 类目识别")
 @ApiBearerAuth()
 @Controller("match-category")
-@UseGuards(JwtAuthGuard, PermissionsGuard, ListingModelSelectionGuard, new CategoryInputGuard())
+@UseGuards(JwtAuthGuard, PermissionsGuard, new CategoryInputGuard())
 @RequirePermissions("tool.listing_generate")
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
 export class ListingCategoryController {
@@ -66,7 +65,7 @@ export class ListingCategoryController {
 @ApiTags("Listing 汽配生成")
 @ApiBearerAuth()
 @Controller("listing/automotive")
-@UseGuards(JwtAuthGuard, PermissionsGuard, ListingModelSelectionGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @RequirePermissions("tool.listing_generate")
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
 export class AutomotiveController {

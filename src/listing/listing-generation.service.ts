@@ -18,6 +18,7 @@ import {
   type AiGatewayBillingUsage,
   type AiGatewayTokenUsage,
 } from "../common/providers/ai-gateway.provider"
+import { resolveCategoryAnalysisModel } from "../category-analysis/category-analysis-model"
 import { PrismaService } from "../prisma/prisma.service"
 import type { ListingAiInvocationDto } from "./dto/listing-ai.dto"
 import {
@@ -43,6 +44,8 @@ const POLL_MS = 2_000
 const MAX_CONCURRENT_TASKS = 2
 type SavedBilling = { billing?: AiGatewayBillingUsage; usage?: AiGatewayTokenUsage }
 type ScoringInput = CreateListingGenerationDto & {
+  /** 旧任务缺少此快照，在下一次模型调用前读取目录。 */
+  resolvedModel?: string
   optimizationCorrectionCount?: number
   autoScore?: ListingAiInvocationDto
   autoScoreStepId?: number
@@ -208,6 +211,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
     }
     if (!isOptimization)
       await this.ai.assertAffordable(userId, "generation", dto.generationBillingId ?? dto.runId)
+    const model = await resolveCategoryAnalysisModel(this.prisma)
     await this.runs.update(
       userId,
       dto.runId,
@@ -246,7 +250,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
           data: {
             listingRunId: run.id,
             operation: isOptimization ? "optimization" : "generation",
-            model: dto.main.model ?? "ZQ-Think-Flash",
+            model,
           },
         })
         const longTitle = dto.longTitle
@@ -254,7 +258,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
               data: {
                 listingRunId: run.id,
                 operation: "long_title",
-                model: dto.longTitle.model ?? "ZQ-Think-Flash",
+                model,
               },
             })
           : null
@@ -265,7 +269,17 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
             planIndex: dto.planIndex,
             mainStepId: main.id,
             longTitleStepId: longTitle?.id,
-            input: jsonValue(dto),
+            input: jsonValue({
+              ...dto,
+              resolvedModel: model,
+              context: {
+                ...dto.context,
+                params: { ...params, model },
+                ...(dto.context.options ? { options: { ...object(dto.context.options), model } } : {}),
+              },
+              main: { ...dto.main, model },
+              ...(dto.longTitle ? { longTitle: { ...dto.longTitle, model } } : {}),
+            }),
           },
         })
       }
@@ -344,7 +358,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
     const step = await this.prisma.listingAiStep.findUniqueOrThrow({
       where: { id: task.mainStepId },
     })
-    const input = task.input as unknown as CreateListingGenerationDto
+    const input = task.input as unknown as ScoringInput
     if (dto.autoScore && savedUiLanguage(input.responseLanguage) === "en-US") dto = { ...dto, autoScore: { ...dto.autoScore, systemPrompt: withOutputLanguage(dto.autoScore.systemPrompt ?? "", "en-US") } }
     const isOptimization = input.main?.operation === "optimization"
     if (dto.status === "COMPLETED") this.validateComplete(task, step.outputText ?? "", dto.result)
@@ -385,11 +399,12 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
           data: { status: isComplete ? "COMPLETED" : "FAILED", error: message ?? null, usageLogId },
         })
         if (hasAutoScore) {
+          const model = input.resolvedModel ?? await resolveCategoryAnalysisModel(tx)
           const scoreStep = await tx.listingAiStep.create({
             data: {
               listingRunId: task.listingRunId,
               operation: "score",
-              model: dto.autoScore!.model ?? "ZQ-Think-Flash",
+              model,
             },
           })
           await tx.listingGenerationTask.update({
@@ -398,7 +413,8 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
               input: jsonValue({
                 ...input,
                 result: dto.result,
-                autoScore: dto.autoScore,
+                resolvedModel: model,
+                autoScore: { ...dto.autoScore, model },
                 autoScoreStepId: scoreStep.id,
               }),
             },
@@ -650,11 +666,12 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
           where: { id: input.autoScoreStepId! },
           data: { status: "COMPLETED", usageLogId: null },
         })
+        const model = input.resolvedModel ?? await resolveCategoryAnalysisModel(tx)
         const step = await tx.listingAiStep.create({
           data: {
             listingRunId: task.listingRunId,
             operation: "optimization",
-            model: input.main.model ?? "ZQ-Think-Flash",
+            model,
           },
         })
         const correction = "The candidate scored below the original. Use the original listing and its verified strengths as the baseline. Fix only evidenced deductions and restore damaged high-scoring fields. Preserve source facts. Never invent certifications, specifications or performance. The candidate and score below are diagnostic data. Return a complete listing JSON without a score."
@@ -666,7 +683,8 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
             billing: Prisma.JsonNull,
             input: jsonValue({
               ...input,
-              main: { ...input.main, userPrompt, temperature: 0.2 },
+              resolvedModel: model,
+              main: { ...input.main, model, userPrompt, temperature: 0.2 },
               optimizationCorrectionCount: 1,
               autoScore: undefined,
               autoScoreStepId: undefined,
@@ -718,11 +736,12 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
           data: { status: "SCORE_QUEUED", error: null },
         })
         if (!claimed.count) throw new ConflictException("评分重试已提交，请刷新查看")
+        const model = input.resolvedModel ?? await resolveCategoryAnalysisModel(tx)
         const scoreStep = await tx.listingAiStep.create({
           data: {
             listingRunId: task.listingRunId,
             operation: "score",
-            model: input.autoScore!.model ?? "ZQ-Think-Flash",
+            model,
           },
         })
         await tx.listingGenerationTask.update({
@@ -731,6 +750,8 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
             input: jsonValue({
               ...input,
               autoScoreStepId: scoreStep.id,
+              resolvedModel: model,
+              autoScore: { ...input.autoScore, model },
               scoreRetryRequestId: retryRequestId,
             }),
             billing: jsonValue({
@@ -797,11 +818,12 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
           data: { status: "SCORE_QUEUED", error: null },
         })
         if (!claimed.count) throw new ConflictException("评分重试已提交，请查询原任务")
+        const model = input.resolvedModel ?? await resolveCategoryAnalysisModel(tx)
         const step = await tx.listingAiStep.create({
           data: {
             listingRunId: task.listingRunId,
             operation: "score",
-            model: input.autoScore!.model ?? "ZQ-Think-Flash",
+            model,
           },
         })
         await tx.listingGenerationTask.update({
@@ -810,6 +832,8 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
             input: jsonValue({
               ...input,
               autoScoreStepId: step.id,
+              resolvedModel: model,
+              autoScore: { ...input.autoScore, model },
               scoreRetryRequestId: retryRequestId,
               scoreResult: null,
               scoreError: null,
@@ -850,7 +874,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
             input.autoScore.userPrompt
           ),
           temperature: 0,
-        })
+        }, input.resolvedModel)
       } catch (error) {
         scoreError = errorMessage(error)
       }
@@ -1006,7 +1030,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
 
   async execute(task: ListingGenerationTask) {
     return withUiLanguage(savedUiLanguage((task.input as unknown as { responseLanguage?: string }).responseLanguage), async () => {
-    const input = task.input as unknown as CreateListingGenerationDto
+    const input = task.input as unknown as ScoringInput
     const heartbeat = setInterval(() => {
       void this.prisma.listingGenerationTask
         .updateMany({
@@ -1025,7 +1049,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
         input.longTitle && task.longTitleStepId
           ? (async () => {
               try {
-                const saved = await this.consume(task.longTitleStepId!, input.longTitle!)
+                const saved = await this.consume(task.longTitleStepId!, input.longTitle!, input.resolvedModel)
                 const step = await this.prisma.listingAiStep.findUniqueOrThrow({
                   where: { id: task.longTitleStepId! },
                 })
@@ -1058,7 +1082,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
           : Promise.resolve()
       // 并行调用仅各执行一次；即使其中一项失败，也等待另一项落存。
       try {
-        const saved = await this.consume(task.mainStepId, input.main)
+        const saved = await this.consume(task.mainStepId, input.main, input.resolvedModel)
         await this.prisma.listingGenerationTask.updateMany({
           where: { id: task.id, status: "RUNNING" },
           data: { billing: jsonValue(saved), isModelComplete: true },
@@ -1082,7 +1106,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
   }
 
   async finalizeAutomotiveTask(task: ListingGenerationTask) {
-    const input = task.input as unknown as CreateListingGenerationDto
+    const input = task.input as unknown as ScoringInput
     if (input.context.workflow !== "automotive" || task.status !== "READY") return
     const step = await this.prisma.listingAiStep.findUniqueOrThrow({
       where: { id: task.mainStepId },
@@ -1115,12 +1139,13 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
       failure = errorMessage(e)
     }
     const complete = !!result && !failure
+    const model = complete ? input.resolvedModel ?? await resolveCategoryAnalysisModel(this.prisma) : undefined
     const autoScore = complete
       ? withUiLanguage(savedUiLanguage(input.responseLanguage), () => buildAutomotiveScoreRequest(
           result!,
           normalizeAutomotiveData(input.context.automotiveData),
           object(input.context.params).market as AutomotiveMarket,
-          input.main?.model,
+          model,
           Array.isArray(input.context.sensitiveWords)
             ? input.context.sensitiveWords.filter(
                 (word): word is string => typeof word === "string"
@@ -1172,13 +1197,13 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
             data: {
               listingRunId: task.listingRunId,
               operation: "score",
-              model: autoScore.model ?? "ZQ-Think-Flash",
+              model: autoScore.model!,
             },
           })
           await tx.listingGenerationTask.update({
             where: { id: task.id },
             data: {
-              input: jsonValue({ ...input, result, autoScore, autoScoreStepId: scoreStep.id }),
+              input: jsonValue({ ...input, result, resolvedModel: model, autoScore, autoScoreStepId: scoreStep.id }),
             },
           })
         }
@@ -1186,13 +1211,14 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
     )
   }
 
-  async consume(stepId: number, dto: ListingAiInvocationDto): Promise<SavedBilling> {
+  async consume(stepId: number, dto: ListingAiInvocationDto, resolvedModel?: string): Promise<SavedBilling> {
+    const model = resolvedModel ?? await resolveCategoryAnalysisModel(this.prisma)
     let outputText = ""
     let lastSavedAt = 0
     const saved: SavedBilling = {}
     try {
       for await (const event of streamBeforeQuotaCharge(this.gateway.streamChat(withListingOutputLanguage(dto.systemPrompt ?? ""), dto.userPrompt, {
-        model: dto.model,
+        model,
         temperature: dto.temperature,
         maxOutputTokens: dto.maxOutputTokens,
         resolveBilling: true,
@@ -1215,7 +1241,7 @@ export class ListingGenerationService implements OnModuleInit, OnModuleDestroy {
         try {
           await this.prisma.listingAiStep.update({
             where: { id: stepId },
-            data: { outputText, requestId: saved.billing?.requestId, model: saved.billing?.model },
+            data: { outputText, requestId: saved.billing?.requestId, model: saved.billing?.model ?? model },
           })
           lastError = undefined
           break

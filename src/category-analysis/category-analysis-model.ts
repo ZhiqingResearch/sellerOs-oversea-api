@@ -2,7 +2,7 @@ import { ServiceUnavailableException } from "@nestjs/common"
 import { uiText } from "../common/i18n/request-language"
 import type { PrismaService } from "../prisma/prisma.service"
 
-export async function resolveCategoryAnalysisModel(prisma: PrismaService): Promise<string> {
+export async function resolveCategoryAnalysisModel(prisma: Pick<PrismaService, "aiGatewayModel">): Promise<string> {
   const model = await prisma.aiGatewayModel.findFirst({
     where: {
       category: "CATEGORY_ANALYSIS",

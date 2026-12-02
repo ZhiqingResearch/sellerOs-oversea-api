@@ -214,7 +214,7 @@ export class ListingRunService {
     return result
   }
 
-  async beginStep(userId: number, dto: Omit<ListingAiInvocationDto, "model"> & { model?: string }) {
+  async beginStep(userId: number, dto: ListingAiInvocationDto & { model: string }) {
     // 一键上架由 ProductPublishTask 保存报告；模型输出校验与扣费仍走 ListingAiService。
     if (dto.shouldSaveHistory === false) {
       if (dto.runId) throw new BadRequestException("关闭独立 Listing 记录时不可传入 runId")
@@ -230,7 +230,7 @@ export class ListingRunService {
       data: {
         listingRunId: run.taskId,
         operation: dto.operation,
-        model: dto.model ?? "ZQ-Think-Flash",
+        model: dto.model,
       },
     })
     return { ...step, historyId: run.id, runId: run.runId }

@@ -2,7 +2,6 @@ import { Module } from "@nestjs/common"
 import { HistoryModule } from "../history/history.module"
 import { UsageModule } from "../usage/usage.module"
 import { ListingAiPermissionGuard } from "./guards/listing-ai-permission.guard"
-import { ListingModelSelectionGuard } from "./guards/listing-model-selection.guard"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingDocumentService } from "./listing-document.service"
 import { ListingGenerationService } from "./listing-generation.service"
@@ -21,7 +20,6 @@ import { AutomotiveService } from "./automotive/automotive.service"
     ListingScoreService,
     ListingDocumentService,
     ListingAiPermissionGuard,
-    ListingModelSelectionGuard,
     ListingRunService,
     ListingGenerationService,
   ],

@@ -45,6 +45,7 @@ function fixture() {
   const record: any = { id: 1, version: 1, data, listingRun: { id: 2 } }
   const snapshots: any = {}
   const prisma: any = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     history: {
       findFirst: jest
         .fn()
@@ -88,8 +89,7 @@ function fixture() {
   const generations: any = {
     submit: jest.fn().mockResolvedValue({ runId: "run", attemptId: "attempt" }),
   }
-  const models: any = { assertAllowed: jest.fn() }
-  const service = new AutomotiveService(prisma, runs, documents, gateway, generations, models)
+  const service = new AutomotiveService(prisma, runs, documents, gateway, generations)
   jest.spyOn(service as any, "stage").mockImplementation(async (...args: any[]) => {
     const [, , key, inputHash, value] = args
     if (!value && snapshots[key]) {
@@ -99,7 +99,7 @@ function fixture() {
     snapshots[key] = { ...snapshots[key], inputHash, ...(value || { status: "RUNNING" }) }
     return { snapshot: snapshots[key], claimed: !value }
   })
-  return { service, prisma, runs, documents, gateway, generations, models, snapshots }
+  return { service, prisma, runs, documents, gateway, generations, snapshots }
 }
 
 describe("汽配分类和字段提取边界", () => {
@@ -133,7 +133,7 @@ describe("汽配分类和字段提取边界", () => {
     for (const evidence of ["USER_EVIDENCE", "TITLE_EVIDENCE", "DOC_EVIDENCE"])
       expect(prompt).toContain(evidence)
     expect(prompt).not.toContain("https://example.com/spec.pdf")
-    expect(f.gateway.generateJson.mock.calls[0][2]).toMatchObject({ maxAttempts: 1 })
+    expect(f.gateway.generateJson.mock.calls[0][2]).toMatchObject({ maxAttempts: 1, model: "catalog-model" })
     expect(f.snapshots.categoryMatch).not.toHaveProperty("productDetail")
     await f.service.match(7, input)
     expect(f.documents.readAutomotive).toHaveBeenCalledTimes(1)
@@ -159,6 +159,7 @@ describe("汽配分类和字段提取边界", () => {
       runId: "run",
       market: "amazon_us",
       productTitle: "Pads",
+      model: "ZQ-Think-Flash",
       documentUrl: "https://example.com/spec.pdf",
     })
     f.gateway.generateJson.mockResolvedValue({
@@ -167,6 +168,7 @@ describe("汽配分类和字段提取边界", () => {
     })
     const request = {
       runId: "run",
+      model: "ZQ-Think-Flash",
       productDetail: {
         url: "https://www.amazon.com/dp/B012345678",
         name: "Pads",
@@ -179,6 +181,7 @@ describe("汽配分类和字段提取边界", () => {
     }
     const prepared = await f.service.prepare(7, request)
     expect(prepared.preparationStatus).toBe("READY")
+    expect(f.gateway.generateJson.mock.calls[1][2].model).toBe("catalog-model")
     expect(f.gateway.generateJson.mock.calls[0][1]).not.toContain("FULL_DETAIL_SENT_ONLY_HERE")
     expect(f.gateway.generateJson.mock.calls[1][1]).toContain("FULL_DETAIL_SENT_ONLY_HERE")
     expect(f.gateway.generateJson.mock.calls[1][1]).toContain("DOC_EVIDENCE")

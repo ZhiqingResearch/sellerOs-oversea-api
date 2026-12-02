@@ -11,7 +11,7 @@ import type { PrismaService } from "../prisma/prisma.service"
 import { UsageService } from "../usage/usage.service"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingRunService } from "./listing-run.service"
-const findModel = jest.fn()
+const findModel = jest.fn().mockResolvedValue({ publicId: "catalog-model" })
 const prisma = { aiGatewayModel: { findFirst: findModel } } as unknown as PrismaService
 const beginStep = jest.fn().mockResolvedValue(null)
 const records = { beginStep } as unknown as ListingRunService
@@ -205,8 +205,7 @@ describe("ListingAiService", () => {
     expect(invocations[0]?.systemPrompt).toContain("score=maxScore when deductions is empty")
     expect(invocations[0]?.userPrompt).toBe("user")
     expect(invocations[0]?.options).toMatchObject({
-      model: "ZQ-Think-Pro",
-      modelConfigKey: "AI_GATEWAY_LISTING_SCORE_MODEL",
+      model: "catalog-model",
       temperature: 0,
       resolveBilling: true,
     })

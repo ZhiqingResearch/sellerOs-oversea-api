@@ -17,7 +17,6 @@ import {
   Min,
   ValidateNested,
 } from "class-validator"
-import { LISTING_AI_MODELS } from "../listing-ai.models"
 import { MAX_LISTING_DOCUMENT_BYTES } from "../listing-document.constants"
 import { AUTOMOTIVE_MARKETS } from "./automotive.types"
 
@@ -39,9 +38,9 @@ export class MatchCategoryDto {
   @IsOptional()
   @IsUrl({ protocols: ["https", "http"], require_protocol: true })
   documentUrl?: string
-  @ApiPropertyOptional({ enum: LISTING_AI_MODELS })
+  @ApiPropertyOptional({ description: "兼容旧客户端，服务端查库选模", deprecated: true })
   @IsOptional()
-  @IsIn(LISTING_AI_MODELS)
+  @IsString()
   model?: string
 }
 export class AutomotiveProductDto {
@@ -83,9 +82,9 @@ export class PrepareAutomotiveDto {
   @IsOptional()
   @IsIn(AUTOMOTIVE_MARKETS)
   market?: string
-  @ApiPropertyOptional({ enum: LISTING_AI_MODELS })
+  @ApiPropertyOptional({ description: "兼容旧客户端，服务端查库选模", deprecated: true })
   @IsOptional()
-  @IsIn(LISTING_AI_MODELS)
+  @IsString()
   model?: string
   @ApiPropertyOptional() @IsOptional() @IsString() text?: string
   @ApiPropertyOptional({ type: AutomotiveCategoryDto })

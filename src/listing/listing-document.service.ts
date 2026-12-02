@@ -13,7 +13,8 @@ import {
   AnalyzeListingDocumentDto,
   CreateListingDocumentUploadDto,
 } from "./dto/listing-document.dto"
-import { DEFAULT_LISTING_AI_MODEL } from "./listing-ai.models"
+import { resolveCategoryAnalysisModel } from "../category-analysis/category-analysis-model"
+import { PrismaService } from "../prisma/prisma.service"
 import { MAX_LISTING_DOCUMENT_BYTES } from "./listing-document.constants"
 import { listingDocumentSystemPrompt } from "./listing.prompts"
 import type { ListingDocumentFacts } from "./listing.types"
@@ -50,6 +51,7 @@ export class ListingDocumentService {
   constructor(
     private readonly spacesService: SpacesService,
     private readonly aiGatewayProvider: AiGatewayProvider,
+    private readonly prisma: PrismaService,
     private readonly config?: ConfigService
   ) {}
 
@@ -136,8 +138,6 @@ export class ListingDocumentService {
     this._validateMagicBytes(bytes, extension)
     let parsed = await this._parseDocument(bytes, extension)
     if (!parsed.content.trim() && extension === ".pdf") {
-      if (model !== DEFAULT_LISTING_AI_MODEL)
-        throw new BadRequestException(`扫描PDF请使用${DEFAULT_LISTING_AI_MODEL}`)
       // 外部PDF只通过受控私有对象交给模型，不能让模型访问任意用户URL。
       if (!key) {
         key = `listing-documents/${userId}/${randomUUID()}.pdf`
@@ -208,11 +208,10 @@ export class ListingDocumentService {
       this._validateMagicBytes(buffer, extension)
       const parsed = await this._parseDocument(buffer, extension)
 
-      const shouldAnalyzeFileUrl =
-        extension === ".pdf" && !parsed.content.trim() && dto.model === DEFAULT_LISTING_AI_MODEL
+      const shouldAnalyzeFileUrl = extension === ".pdf" && !parsed.content.trim()
       if (!parsed.content.trim() && !shouldAnalyzeFileUrl) {
         throw new BadRequestException(
-          `文档未提取到可读文字；扫描版 PDF 请使用 ${DEFAULT_LISTING_AI_MODEL}`
+          uiText("文档未提取到可读文字", "No readable text was found in the document.")
         )
       }
 
@@ -224,6 +223,7 @@ export class ListingDocumentService {
           : "Extracted document text:",
         parsed.content,
       ].filter(Boolean)
+      const model = await resolveCategoryAnalysisModel(this.prisma)
       const signedFileUrl = shouldAnalyzeFileUrl
         ? await this.spacesService.generateSignedDownloadUrl(dto.objectKey, 600)
         : null
@@ -232,7 +232,7 @@ export class ListingDocumentService {
           listingDocumentSystemPrompt(),
           promptParts.join("\n\n"),
           {
-            model: dto.model,
+            model,
             operationName: "Listing 文件提取",
             temperature: 0,
             maxOutputTokens: 4_000,
@@ -253,7 +253,7 @@ export class ListingDocumentService {
         warnings: [
           ...parsed.warnings,
           ...(shouldAnalyzeFileUrl
-            ? [uiText("扫描版 PDF 已通过云端签名链接交给 ZQ-Think-Flash 分析", "The scanned PDF was sent to ZQ-Think-Flash through a signed cloud URL for analysis")]
+            ? [uiText(`扫描版 PDF 已通过云端签名链接交给 ${model} 分析`, `The scanned PDF was sent to ${model} through a signed cloud URL for analysis`)]
             : []),
         ],
         usage: {
@@ -344,7 +344,9 @@ export class ListingDocumentService {
     const parser = new PDFParse({ data: new Uint8Array(buffer) })
     try {
       const result = await parser.getText()
-      return this._normalizeParsedDocument(result.text, result.total, [])
+      // pdf-parse 的合并文本会给空白文本层添加页码，按逐页正文判断是否需要读取扫描件。
+      const text = result.pages.some(page => page.text.trim()) ? result.text : ""
+      return this._normalizeParsedDocument(text, result.total, [])
     } finally {
       await parser.destroy()
     }

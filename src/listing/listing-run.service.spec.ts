@@ -10,7 +10,7 @@ import { UsageService } from "../usage/usage.service"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingRunService } from "./listing-run.service"
 
-const prisma = {} as PrismaService
+const prisma = { aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) } } as unknown as PrismaService
 describe("Listing 持久化与扣费", () => {
   it("英文请求保存英文步骤和文档标题，保留商品名", async () => {
     const upsert = jest.fn().mockResolvedValue({ id: 11, historyId: 1, history: { userId: 3 } })
@@ -19,7 +19,7 @@ describe("Listing 持久化与扣费", () => {
     } as unknown as PrismaService)
 
     await withUiLanguage("en-US", async () => {
-      await runs.beginStep(3, { operation: "attribute_analysis", userPrompt: "耳机" })
+      await runs.beginStep(3, { model: "catalog-model", operation: "attribute_analysis", userPrompt: "耳机" })
       await runs.create(3, { runId: "document", title: "产品文档" })
       await runs.create(3, { runId: "product", title: "耳机" })
     })
@@ -50,7 +50,7 @@ describe("Listing 持久化与扣费", () => {
         assertFixedModuleAffordable: jest.fn(), chargeFixedModule,
       } as unknown as UsageService, runs, prisma)
       if (operation === "attribute_analysis") {
-        await expect(runs.beginStep(3, { operation, userPrompt: "耳机", shouldSaveHistory: false })).resolves.toBeNull()
+        await expect(runs.beginStep(3, { model: "catalog-model", operation, userPrompt: "耳机", shouldSaveHistory: false })).resolves.toBeNull()
       } else {
         await expect(service.complete(3, {
           operation, userPrompt: "耳机", shouldSaveHistory: false,
@@ -71,7 +71,7 @@ describe("Listing 持久化与扣费", () => {
   it("关闭独立记录时拒绝混入已有 runId，避免误丢原记录关联", async () => {
     const runs = new ListingRunService({} as PrismaService)
     await expect(runs.beginStep(3, {
-      operation: "generation", userPrompt: "耳机", runId: "existing-run", shouldSaveHistory: false,
+      model: "catalog-model", operation: "generation", userPrompt: "耳机", runId: "existing-run", shouldSaveHistory: false,
     })).rejects.toThrow("不可传入 runId")
   })
 

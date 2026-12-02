@@ -67,6 +67,7 @@ function createServiceFixture(outputs: string[]) {
   const chargeSavedOutput = jest.fn().mockResolvedValue(null)
   const tx = { businessAiRun: table, usageLog: { findUnique: jest.fn().mockResolvedValue({ id: 9 }) } }
   const prisma = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     ...tx,
     $transaction: jest.fn(async callback => {
       const previousRow = structuredClone(row)

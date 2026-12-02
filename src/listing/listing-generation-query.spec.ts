@@ -97,6 +97,7 @@ function findTasks(tasks: ListingGenerationTask[], query: TaskQuery, isFirst = f
 
 function createFixture(tasks: ListingGenerationTask[] = []) {
   const prisma = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     listingGenerationTask: {
       findMany: jest.fn(async (query: TaskQuery) => findTasks(tasks, query)),
       findFirst: jest.fn(async (query: TaskQuery) => findTasks(tasks, query, true)[0] ?? null),

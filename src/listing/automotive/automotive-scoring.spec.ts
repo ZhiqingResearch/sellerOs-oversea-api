@@ -69,6 +69,7 @@ function ready() {
   const steps = new Map<number, any>([[3, { id: 3, outputText: JSON.stringify(body()) }]])
   let stepId = 8
   const prisma: any = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     listingAiStep: {
       create: jest.fn().mockImplementation(({ data: value }) => {
         const step = { ...value, id: ++stepId }
@@ -144,7 +145,7 @@ describe("汽配复用原评分链路", () => {
     await f.service.finalizeAutomotiveTask(f.task)
     expect(f.task.status).toBe("SCORE_QUEUED")
     expect(f.task.input.result.mode).toBe("automotive")
-    expect(f.task.input.autoScore).toMatchObject({ operation: "score", model: "ZQ-Think-Flash" })
+    expect(f.task.input.autoScore).toMatchObject({ operation: "score", model: "catalog-model" })
     expect(f.runs.update.mock.calls[0][2]).toMatchObject({ status: "RUNNING", stage: "auto_score" })
     await f.service.finalizeAutomotiveTask(f.task)
     expect(f.prisma.listingAiStep.create).toHaveBeenCalledTimes(1)
@@ -290,7 +291,7 @@ describe("汽配复用原评分链路", () => {
           listingRun: f.run,
         }),
     }
-    const api = new AutomotiveService(f.prisma, f.runs, {} as any, f.gateway, f.service, {} as any)
+    const api = new AutomotiveService(f.prisma, f.runs, {} as any, f.gateway, f.service)
     const state = await api.read(7, "run", "attempt")
     expect(state.generation).toMatchObject({
       scoreResult: null,

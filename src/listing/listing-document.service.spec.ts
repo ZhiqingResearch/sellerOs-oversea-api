@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common"
 import * as XLSX from "xlsx"
 import { AiGatewayProvider } from "../common/providers/ai-gateway.provider"
 import { SpacesService } from "../spaces/spaces.service"
+import type { PrismaService } from "../prisma/prisma.service"
 import { ListingDocumentService } from "./listing-document.service"
 
 describe("ListingDocumentService", () => {
@@ -56,7 +57,8 @@ describe("ListingDocumentService", () => {
     generatedUploadOptions.length = 0
     service = new ListingDocumentService(
       spacesService as unknown as SpacesService,
-      aiGatewayProvider as unknown as AiGatewayProvider
+      aiGatewayProvider as unknown as AiGatewayProvider,
+      { aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) } } as unknown as PrismaService
     )
   })
 
@@ -170,10 +172,35 @@ describe("ListingDocumentService", () => {
       expect.any(String),
       expect.stringContaining("Product,Mouse"),
       expect.objectContaining({
-        model: "ZQ-Think-Pro",
+        model: "catalog-model",
       })
     )
     expect(deleteObject).toHaveBeenCalledWith(objectKey)
+  })
+
+  it("扫描 PDF 使用目录模型和私有签名链接，支持旧请求省略模型", async () => {
+    const file = Buffer.from("%PDF-1.4")
+    jest.spyOn(service as unknown as {
+      _parseDocument(): Promise<{ content: string; pageCount: number; warnings: string[] }>
+    }, "_parseDocument").mockResolvedValue({ content: "", pageCount: 1, warnings: [] })
+    const objectKey = "listing-documents/7/550e8400-e29b-41d4-a716-446655440000.pdf"
+    getObjectMetadata.mockResolvedValue({ contentLength: file.length, contentType: "application/pdf" })
+    downloadBuffer.mockResolvedValue(file)
+    generateJson.mockResolvedValue({
+      data: { productName: "Mouse", features: [], sellingPoints: [], warnings: [] },
+      tokenUsage: { promptTokens: 2, completionTokens: 1, thinkingTokens: 0 },
+    })
+    const result = await service.analyze(7, {
+      objectKey, fileName: "scan.pdf", mimeType: "application/pdf", fileSize: file.length,
+    })
+    expect(generateJson.mock.calls[0][2]).toMatchObject({
+      model: "catalog-model",
+      userContent: [
+        expect.anything(),
+        { type: "image_url", image_url: { url: "https://spaces.example/private-file?signature=test" } },
+      ],
+    })
+    expect(result.warnings.join(" ")).toContain("catalog-model")
   })
 
   it("拒绝创建图片上传凭证", async () => {

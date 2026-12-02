@@ -1,7 +1,6 @@
 import { amazonScoreReference } from "../listing-score-reference"
 import { withListingOutputLanguage } from "../listing.prompts"
 import type { ListingAiInvocationDto } from "../dto/listing-ai.dto"
-import { DEFAULT_LISTING_AI_MODEL } from "../listing-ai.models"
 import type { finalizeAutomotive } from "./automotive.rules"
 import type { AutomotiveData, AutomotiveMarket } from "./automotive.types"
 
@@ -9,7 +8,7 @@ export function buildAutomotiveScoreRequest(
   result: ReturnType<typeof finalizeAutomotive>,
   data: AutomotiveData,
   market: AutomotiveMarket,
-  model: ListingAiInvocationDto["model"] = DEFAULT_LISTING_AI_MODEL,
+  model?: string,
   sensitiveWords: string[] = []
 ): ListingAiInvocationDto {
   const source = {

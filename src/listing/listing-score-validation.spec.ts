@@ -6,7 +6,7 @@ import { UsageService } from "../usage/usage.service"
 import { ListingRunService } from "./listing-run.service"
 import { validateListingScoreOutput } from "./listing-score-validation"
 
-const prisma = {} as PrismaService
+const prisma = { aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) } } as unknown as PrismaService
 const buildScore = (score = 2, deductions: unknown[] = []) => ({
   total: score, dimensions: [{ score, criteria: [{ name: "Bullet", score, maxScore: 2, deductions }] }],
 })

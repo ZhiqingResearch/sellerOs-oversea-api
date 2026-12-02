@@ -1,6 +1,7 @@
 import { beforeQuotaCharge, streamBeforeQuotaCharge } from "../common/errors/upstream-quota"
 import { BadGatewayException, BadRequestException, Injectable } from "@nestjs/common"
 import { Prisma } from "@prisma/client"
+import { uiText } from "../common/i18n/request-language"
 import { resolveCategoryAnalysisModel } from "../category-analysis/category-analysis-model"
 import { withListingOutputLanguage } from "./listing.prompts"
 import {
@@ -19,16 +20,6 @@ import { prepareListingScoreDelivery } from "./listing-score-delivery"
 import { parseListingScoreSource } from "./listing-score-evidence"
 import { buildListingImageSystemPrompt, prepareListingScoreImages } from "./listing-score-images"
 import { buildListingScoreSystemPrompt } from "./listing-score-prompt"
-
-const MODEL_CONFIG_KEYS: Record<ListingAiOperation, string | undefined> = {
-  generation: "AI_GATEWAY_LISTING_MODEL",
-  optimization: "AI_GATEWAY_LISTING_MODEL",
-  long_title: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
-  qa_rewrite: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
-  score: "AI_GATEWAY_LISTING_SCORE_MODEL",
-  category_match: "AI_GATEWAY_LISTING_ASSISTANT_MODEL",
-  attribute_analysis: undefined,
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -77,10 +68,7 @@ export class ListingAiService {
 
   private async _beginStep(userId: number, dto: ListingAiInvocationDto) {
     await this.assertAffordable(userId, dto.operation)
-    const model =
-      dto.operation === "attribute_analysis"
-        ? await resolveCategoryAnalysisModel(this.prisma)
-        : dto.model
+    const model = await resolveCategoryAnalysisModel(this.prisma)
     const step = await this.listingRunService.beginStep(userId, { ...dto, model })
     return { model, step }
   }
@@ -90,7 +78,7 @@ export class ListingAiService {
     if (dto.responseFormat === "json_object") {
       const { model, step } = await this._beginStep(userId, dto)
       try {
-        const userContent = await this._prepareImages(dto)
+        const userContent = await this._prepareImages(dto, model)
         const isDataValid =
           dto.operation === "attribute_analysis" ? isValidAttributeAnalysisResponse : isRecord
         const result = await beforeQuotaCharge(this.aiGatewayProvider.generateJson<Record<string, unknown>>(
@@ -99,7 +87,6 @@ export class ListingAiService {
           {
             model,
             userContent,
-            modelConfigKey: MODEL_CONFIG_KEYS[dto.operation],
             operationName: `Listing ${dto.operation}`,
             temperature: dto.temperature,
             maxOutputTokens: dto.maxOutputTokens,
@@ -161,7 +148,7 @@ export class ListingAiService {
     try {
       let outputText = ""
       let billing: AiGatewayBillingUsage | undefined
-      const userContent = await this._prepareImages(dto)
+      const userContent = await this._prepareImages(dto, model)
       let tokenUsage: AiGatewayTokenUsage | undefined
       const gatewayStream = streamBeforeQuotaCharge(this.aiGatewayProvider.streamChat(
         buildListingImageSystemPrompt(dto.operation === "score" ? buildListingScoreSystemPrompt(dto.systemPrompt, dto.userPrompt) : dto.systemPrompt ?? "", dto.images),
@@ -169,7 +156,6 @@ export class ListingAiService {
         {
           model,
           userContent,
-          modelConfigKey: MODEL_CONFIG_KEYS[dto.operation],
           operationName: `Listing ${dto.operation}`,
           temperature: dto.temperature,
           maxOutputTokens: dto.maxOutputTokens,
@@ -283,12 +269,12 @@ export class ListingAiService {
     )
   }
 
-  private async _prepareImages(dto: ListingAiInvocationDto) {
+  private async _prepareImages(dto: ListingAiInvocationDto, model: string) {
     if (dto.images?.length && dto.operation !== "score") {
       throw new BadRequestException("图片输入仅用于 Listing 评分")
     }
-    if (dto.images?.length && dto.model === "ZQ-Think-Lite") {
-      throw new BadRequestException("ZQ-Think-Lite 不支持图片评分，请选择 Flash 或 Pro")
+    if (dto.images?.length && model === "ZQ-Think-Lite") {
+      throw new BadRequestException(uiText("当前配置的模型不支持图片评分，请联系管理员", "The configured model does not support image scoring. Contact an administrator."))
     }
     return prepareListingScoreImages(dto.userPrompt, dto.images)
   }

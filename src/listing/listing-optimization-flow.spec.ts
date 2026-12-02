@@ -19,6 +19,7 @@ function fixture(total = 91) {
     listingRun: { id: 2, runId: "run", historyId: 7, history: { userId: 5 } },
   }
   const prisma: any = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
     listingGenerationTask: { findFirst: jest.fn().mockResolvedValue(task), findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn().mockResolvedValue({}) },
     listingAiStep: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 4, outputText: JSON.stringify({ total, dimensions: [], suggestions: ["Suggestion"] }) }), create: jest.fn().mockResolvedValue({ id: 10 }), update: jest.fn().mockResolvedValue({}) },
     listingRun: { findUniqueOrThrow: jest.fn().mockResolvedValue(task.listingRun) },

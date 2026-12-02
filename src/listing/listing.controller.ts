@@ -30,7 +30,6 @@ import {
 } from "./dto/listing-generation.dto"
 import { CreateListingRunDto, UpdateListingRunDto } from "./dto/listing-run.dto"
 import { ListingAiPermissionGuard } from "./guards/listing-ai-permission.guard"
-import { ListingModelSelectionGuard } from "./guards/listing-model-selection.guard"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingDocumentService } from "./listing-document.service"
 import { ListingGenerationService } from "./listing-generation.service"
@@ -47,7 +46,7 @@ const SSE_HEARTBEAT_INTERVAL_MS = 15_000
 @ApiTags("Listing 生成")
 @ApiBearerAuth()
 @Controller("listing")
-@UseGuards(JwtAuthGuard, PermissionsGuard, ListingModelSelectionGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class ListingController {
   constructor(
     private readonly listingAiService: ListingAiService,

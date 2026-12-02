@@ -11,7 +11,6 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard"
 import { PermissionsGuard } from "../auth/guards/permissions.guard"
 import { HistoryService } from "../history/history.service"
 import { ListingAiPermissionGuard } from "./guards/listing-ai-permission.guard"
-import { ListingModelSelectionGuard } from "./guards/listing-model-selection.guard"
 import { ListingAiService } from "./listing-ai.service"
 import { ListingDocumentService } from "./listing-document.service"
 import { ListingGenerationService } from "./listing-generation.service"
@@ -126,10 +125,14 @@ function createFixture(incident: IncidentFixture) {
   })
   const chargeSavedOutput = jest.fn().mockResolvedValue(null)
   const tx = { businessAiRun: table, usageLog: { findUnique: jest.fn().mockResolvedValue({ id: 9 }) } }
-  const prisma = { ...tx, $transaction: jest.fn(async callback => {
-    const previousRow = structuredClone(row)
-    try { return await callback(tx) } catch (error) { row = previousRow; throw error }
-  }) }
+  const prisma = {
+    aiGatewayModel: { findFirst: jest.fn().mockResolvedValue({ publicId: "catalog-model" }) },
+    ...tx,
+    $transaction: jest.fn(async callback => {
+      const previousRow = structuredClone(row)
+      try { return await callback(tx) } catch (error) { row = previousRow; throw error }
+    }),
+  }
   const service = new ListingScoreService(prisma as unknown as PrismaService,
     { streamChat } as unknown as AiGatewayProvider, { chargeSavedOutput, assertAffordable: jest.fn().mockResolvedValue(undefined) } as unknown as ListingAiService)
   const dto = {
@@ -210,7 +213,7 @@ describe.each([25, 26, 28, 32])("原始完整报告%s不再因语义校对阻断
           .map(provide => ({ provide, useValue: {} })),
       ],
     })
-    for (const guard of [JwtAuthGuard, PermissionsGuard, ListingAiPermissionGuard, ListingModelSelectionGuard])
+    for (const guard of [JwtAuthGuard, PermissionsGuard, ListingAiPermissionGuard])
       builder.overrideGuard(guard).useValue({ canActivate: () => true })
     const app = (await builder.compile()).createNestApplication({ logger: false })
     app.setGlobalPrefix("api")
